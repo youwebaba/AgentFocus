@@ -1,21 +1,46 @@
-MIT License
+AgentFocus Personal Use License
 
-Copyright (c) 2026 AgentFocus contributors
+Copyright (c) 2026 AgentFocus contributors.
+All rights reserved except as expressly granted below.
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+1. Free personal use
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+To the extent the AgentFocus copyright holders control the applicable rights,
+individuals may download, install, run, and privately modify AgentFocus at no
+charge for their own personal, non-commercial purposes, including learning,
+experimentation, personal productivity, and hobby projects. This permission is
+non-exclusive and non-transferable. Retain applicable copyright and license
+notices in any copies or modifications.
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+2. Commercial licensing
+
+A separate written license from the applicable AgentFocus copyright holder(s)
+is required for commercial use of material covered by this license. Commercial
+use includes use in business or professional operations (including internal
+business use), paid services, client work, resale, or incorporation into a
+commercial product or service, whether or not AgentFocus itself is sold.
+
+For commercial licensing inquiries, contact Bill Wang through
+https://billwang.ai/ or the project maintainer's GitHub profile at
+https://github.com/youwebaba.
+
+3. Other rights
+
+Except for the personal-use permission above, no permission is granted under
+this license to distribute modified or unmodified copies, sublicense, or
+commercially exploit the covered software. This does not restrict rights
+granted by applicable law or GitHub's terms for viewing and forking public
+repositories. Third-party components retain their respective licenses.
+
+This license applies to AgentFocus material distributed under these terms
+over which the AgentFocus copyright holders control the licensing rights.
+It does not revoke or limit rights already granted under the MIT License
+for previously released versions or separately licensed material.
+
+4. No warranty
+
+To the extent permitted by applicable law, the software is provided as-is,
+without express or implied warranties, including fitness for a particular
+purpose, merchantability, and non-infringement. The copyright holders and
+contributors are not liable for losses or damages arising from use of the
+software, except where liability cannot legally be excluded.
