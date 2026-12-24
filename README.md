@@ -139,4 +139,8 @@ Open an issue to report a problem or propose a change. For a bug report or pull 
 
 ## License
 
-AgentFocus is available under the [MIT License](LICENSE).
+AgentFocus is **source-available and free for personal, non-commercial use** under the [AgentFocus Personal Use License](LICENSE).
+
+Commercial use, including internal business use, paid client work, and integration into commercial products or services, requires a separate written license. Contact the maintainer via [Bill Wang's website](https://billwang.ai/) or [GitHub profile](https://github.com/youwebaba) for commercial licensing inquiries.
+
+Previously released material retains any rights granted under its original MIT license; separately licensed third-party components retain their own terms.
