@@ -1,0 +1,53 @@
+# AgentFocus architecture
+
+## Design
+
+AgentFocus keeps an existing application in its ordinary Windows session and restricts each attachment to one visible top-level window, PID, process start time, executable identity, and user/session security context. Its compatibility hierarchy has five levels.
+
+1. **Read native UI Automation state.** The native helper enumerates supported accessible controls and returns a snapshot. UI Automation is useful for semantic names, control IDs, values, and bounds.
+2. **Use narrowly supported native controls.** Current native mutation support targets validated standard child controls. It checks identity and geometry again around dispatch and reads results back. A semantic UIA action can activate a window unexpectedly, so AgentFocus does not assume UIA calls are non-activating.
+3. **Use a cooperative app adapter.** The included canvas fixture implements a small, explicit window-message protocol. Its adapter validates exact identity, guard, state revision, geometry, coordinates, and foreground before committing, then reads back the result. This demonstrates the adapter contract. It is not a generic backend for arbitrary custom-drawn applications.
+4. **Use app-owned automation where available.** A supported application API can provide better semantics than simulated UI. Blender's cooperative API and command line support disposable background-scene tests. The field report records the offline house demo, which verifies the cube and pyramid by reopening the saved scene in a second Blender process.
+5. **Report unsupported behavior.** Without a cooperating app or tested adapter, custom-rendered input may fail even when window messages are delivered. AgentFocus returns a refusal or uncertain outcome rather than claiming that a visual action worked.
+
+This hierarchy follows Windows' shared input model. `GetCursorPos` reads the current input desktop's screen coordinates. `SendInput` writes events into the system keyboard or mouse stream. It does not create an application-private cursor. Within one interactive window station, only one Win32 desktop can be the active input desktop at a time, so a second desktop does not provide concurrent input alongside the user's desktop. A separate child Windows session or virtual machine can provide its own interactive environment, with added setup and application-state constraints. A cooperative in-process API is the stronger option for a custom-rendered target when available.
+
+## Components and operation flow
+
+`agentfocus.py` implements a bounded JSON-RPC MCP stdio session, strict argument schemas, and the 0.3.1 tool list. `af_broker.py` owns consent, attachment state, safety monitoring, frame tokens, capture, dispatch, and outcome checks. `af_windows.py` validates target identity, process and session, window visibility, geometry, DPI, foreground, and cursor telemetry. `native/Consent.cs` displays a custom DPI-scaled consent panel with explicit target details, countdown, and accessible approve, deny, close, and revoke controls. `native/AgentFocusNative.cs` performs supported native inspection, action, and capture work. `native/CaptureWgc.cpp` provides the Windows Graphics Capture path. `af_canvas.py` binds only to the project's exact canvas fixture identity and protocol.
+
+The normal sequence is discover, request approval for one HWND/PID and scope, observe, act with the resulting single-use frame token, read state again, and detach. Tokens are tied to that attachment and geometry, expire after 30 seconds, and are consumed by mutations. The broker monitors foreground ownership and revocation. The native capture path is window-targeted and does not use desktop capture as fallback. `screenshot` defaults to WGC. `PrintWindow` can be selected explicitly and can return blank or stale content for some applications.
+
+The native and canvas fixtures start behind normal app windows. The cover also starts at the bottom of the Z-order. The fixtures, cover, and consent panel use no automatic always-on-top behavior. In the occlusion check, the test lowers its canvas beneath the cover and verifies the cover's identity, geometry, position in the Z-order, and distinctive pixels in a WGC capture of that cover window. It checks that the covered canvas still captures its own content. Neither capture reads desktop pixels.
+
+## Consent and security boundaries
+
+Consent is explicit and per exact window attachment. The panel names the target and scope. The user can deny or close it. While active, **Take over and revoke** closes the guard. `detach`, client disconnect, timeout, safety-monitor failure, target identity change, or the controlled process becoming foreground ends the attachment and stops its native control helpers. Switching among unrelated apps is allowed at any point. Checks proceed immediately when foreground ownership is known. Unavailable ownership triggers a bounded wait of up to 250 ms at the broker boundary and up to 60 ms in the C# and C++ helpers. The broker observes target-process activation using active polling and an out-of-context WinEvent hook scoped to the target PID. [Microsoft GetForegroundWindow documentation](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getforegroundwindow), [Microsoft SetWinEventHook documentation](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setwineventhook). Revocation is checked at operation boundaries, and adapters check again before their commit where supported.
+
+AgentFocus validates exact HWND/PID ownership, process start time and path, matching user SID and non-elevated integrity, matching desktop session, visible top-level status, excluded protected/system targets, and current geometry. It refuses stale frames, ambiguous or unsupported controls, minimized windows, protected capture, and unavailable identity or telemetry. It does not intentionally call `SendInput`, move the physical cursor, manipulate the clipboard, elevate, modify system files, expose a network listener, or silently fall back to foreground input. Its target-PID-scoped foreground observation hook is not a keyboard or mouse input hook.
+
+These checks are boundaries in this prototype, not a sandbox. They cannot guarantee safety against malicious code already running as the user, deceptive application content, compromised clients, application side effects, or every race in Windows. Window text and screenshots are untrusted input. Consent authorizes a tool to operate a target. It does not establish that a requested action is harmless. Verify meaningful outcomes in the application before continuing.
+
+## Outcome semantics and telemetry
+
+`Refused` means the operation was rejected before a mutation was dispatched. `UnknownOutcome` means dispatch may have happened but the application did not independently confirm the result. Native text setting reads the new control value back. Native button click reports `invoked: true` and `verified: false`, so inspect again to confirm the app-level outcome. MCP tool errors report refusal or safe failure. An unknown outcome is not permission to retry. Capture and observe again, then determine the current state.
+
+Successful broker operations include telemetry for the foreground HWND before/after, whether focus changed during the observed interval, cursor positions before/after, sample count, whether cursor movement was observed, and the number of unrelated foreground PID switches during the operation. These are sampled observations, not proof that no transient system state changed between samples. Unrelated app switches are permitted at any point. A switch observed during a tool operation increments its telemetry count and access continues. Target activation or guard revocation stops the attachment. Cursor movement is permitted and reported but does not itself revoke access. Observed motion does not imply AgentFocus moved the cursor.
+
+Foreground telemetry describes the active window. A window can cover other apps without acquiring keyboard focus, so the fixture tests check Z-order separately from activation.
+
+## Reuse and alternatives
+
+The reviewed projects offer useful parts, with different tradeoffs:
+
+- [winauto-mcp](https://github.com/PingPong2534/winauto-mcp) is a useful UI Automation and MCP reference for semantic inspection and UIA patterns. AgentFocus adds exact-window consent and checks foreground behavior around supported actions.
+- [lowlevel-computer-use-mcp](https://github.com/codingmachineedge/lowlevel-computer-use-mcp) is a reference for isolated Windows desktop automation and end-to-end tool coverage. Its own architecture creates a separate desktop for its headless mode. That is useful when isolation is the priority, while this prototype targets an existing app in the user's current session.
+- Microsoft's [ScreenCaptureforHWND sample](https://github.com/microsoft/Windows.UI.Composition-Win32-Samples/tree/master/cpp/ScreenCaptureforHWND) demonstrates the Windows.Graphics.Capture HWND path and is a relevant capture reference. AgentFocus uses its own consent, identity checks, and capture validation around the API.
+
+Windows documents [`GetCursorPos`](https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-getcursorpos) as input-desktop screen coordinates and [`SendInput`](https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-sendinput) as system input-stream insertion. Microsoft's [desktop APIs](https://learn.microsoft.com/windows/win32/winstation/desktops) describe separate desktop objects within a window station. Power Automate's [child-session mode](https://learn.microsoft.com/en-us/power-automate/desktop-flows/run-desktop-flows-pip) similarly uses a separate Windows session and lists constraints for physical interaction, screenshots, and app instances. These approaches can provide isolation but require a different execution and user-handoff model.
+
+Blender exposes an [`event_simulate` window API](https://docs.blender.org/api/current/bpy.types.Window.html) for cooperative event delivery, and its [command-line manual](https://docs.blender.org/manual/en/latest/advanced/command_line/arguments.html) documents background execution options. GUI event experiments belong in a disposable test scene and should verify scene state independently. They do not establish general Windows input compatibility.
+
+## Verification status
+
+The implementation and field evidence are separate from this architecture rationale. See [FIELD-TESTS.md](FIELD-TESTS.md) for exact runs, environment, outcomes, and remaining gaps. Do not infer support for an application from a successful capture or delivered window message alone.

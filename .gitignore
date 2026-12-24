@@ -1,0 +1,54 @@
+# Local agent and editor settings
+/.agents/
+/.codex/
+/.aws/
+/.claude/
+/.cursor/
+/.idea/
+/.vscode/
+/.mcp.json
+/.codex-client-test/
+/.test-blender-image/
+/.local-publication-backup/
+
+# Local build and test output
+/baseline/
+/bin/
+/dist/
+/evidence/
+/output/
+/build/
+/.coverage
+/htmlcov/
+__pycache__/
+*.py[cod]
+*.obj
+*.pdb
+*.exe
+*.dll
+*.tmp
+*.temp
+*.log
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.venv/
+/venv/
+Thumbs.db
+Desktop.ini
+
+# Private local scripts
+/package.ps1
+/tests/blender_ui.py
+/tests/blender_ui_worker.py
+
+# Credentials
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.pfx
+*.p12
+credentials.json
+secrets.json
