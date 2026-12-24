@@ -26,6 +26,9 @@ function Build-Managed {
     if ($Name -in @('Consent', 'Fixture')) {
         $sources += 'native\Neumorphism.cs'
     }
+    if ($Name -eq 'Consent') {
+        $sources += @('native\ComputerConsent.cs', 'native\ComputerGrant.cs', 'native\ComputerTargets.cs')
+    }
     & $csc /nologo /optimize+ /platform:x64 "/target:$Type" "/out:bin\$Name.exe" @References @sources
     if ($LASTEXITCODE -ne 0) { throw "Compilation failed for $Name." }
 }
@@ -41,7 +44,7 @@ try {
         "/reference:$wpf\WindowsBase.dll"
     )
     Build-Managed Fixture winexe @('/reference:System.Drawing.dll', '/reference:System.Windows.Forms.dll')
-    Build-Managed Consent winexe @('/reference:System.Drawing.dll', '/reference:System.Windows.Forms.dll', '/reference:System.Web.Extensions.dll')
+    Build-Managed Consent winexe @('/reference:System.Drawing.dll', '/reference:System.Windows.Forms.dll', '/reference:System.Web.Extensions.dll', '/reference:System.Security.dll')
     if (Test-Path -LiteralPath 'native\CanvasFixture.cs') {
         Build-Managed CanvasFixture winexe @('/reference:System.Drawing.dll', '/reference:System.Windows.Forms.dll')
     }

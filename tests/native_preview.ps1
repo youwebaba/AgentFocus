@@ -18,9 +18,12 @@ try {
         (Join-Path $PSScriptRoot 'NativePreview.cs')
         (Join-Path $root 'native\Neumorphism.cs')
         (Join-Path $root 'native\Consent.cs')
+        (Join-Path $root 'native\ComputerConsent.cs')
+        (Join-Path $root 'native\ComputerGrant.cs')
+        (Join-Path $root 'native\ComputerTargets.cs')
         (Join-Path $root 'native\Fixture.cs')
     )
-    & $csc /nologo /target:exe /platform:x64 /define:AF_PREVIEW /main:NativePreview "/out:$privatePreview" /reference:System.Drawing.dll /reference:System.Windows.Forms.dll /reference:System.Web.Extensions.dll @sources
+    & $csc /nologo /target:exe /platform:x64 /define:AF_PREVIEW /main:NativePreview "/out:$privatePreview" /reference:System.Drawing.dll /reference:System.Windows.Forms.dll /reference:System.Web.Extensions.dll /reference:System.Security.dll @sources
     if ($LASTEXITCODE -ne 0) { throw 'Could not compile the private native preview.' }
     & $privatePreview $wgc $OutputDirectory
     if ($LASTEXITCODE -ne 0) { throw 'Native preview regression did not pass.' }

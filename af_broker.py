@@ -20,7 +20,8 @@ from af_windows import (
 
 
 BIN = BROKER_ROOT / "bin"
-SCOPES = {"inspect": 0, "capture": 1, "control": 2}
+SCOPES = {"inspect": 0, "capture": 1, "control": 2, "visual_control": 2}
+VISUAL_ACTIONS = ("click", "drag", "type")
 ATTACH_SECONDS = 300
 CONSENT_SECONDS = 60
 FRAME_SECONDS = 30
@@ -85,6 +86,8 @@ class Attachment:
     until: float = 0
     watch: object = None
     unknown_since: float | None = None
+    visual_click: tuple | None = None
+    pointer_delivery: str = "synchronous"
 
 
 @dataclass
@@ -98,6 +101,9 @@ class Frame:
     expires: float
     backend: str
     image_digest: bytes | None
+    visual_pixels: bytes | None = None
+    visual_geometry: object = None
+    visual_click: tuple | None = None
 
 
 @dataclass
@@ -147,8 +153,9 @@ class Telemetry:
 
 
 class Broker:
-    def __init__(self, consent_factory=Consent):
+    def __init__(self, consent_factory=Consent, *, authorization=None):
         self.consent_factory = consent_factory
+        self.authorization = authorization
         self.attachment = None
         self.frame = None
         self.reason = "No attachment"
@@ -185,6 +192,13 @@ class Broker:
                 if attached.consent:
                     attached.consent.close()
             finally:
+                if self.authorization:
+                    claimed = (
+                        reason == "Target process entered the foreground"
+                        or foreground()[1] == attached.target.pid
+                        or (attached.watch is not None and attached.watch.activated.is_set())
+                    )
+                    self.authorization.release(attached.guard, attached.target.pid, claimed)
                 attached.guard.close()
                 if self.operation:
                     self.retired = attached.exclusive
@@ -222,6 +236,8 @@ class Broker:
                     reason = "Client disconnected"
                 elif target_active:
                     reason = "Target process entered the foreground"
+                elif self.authorization and self.authorization.revoked():
+                    reason = "Computer Access was revoked or closed"
                 elif not attached.ready and attached.consent and attached.consent.decision == "DENY":
                     reason = "Consent was declined"
                 elif guard_revoked or (attached.consent and attached.consent.revoked()):
@@ -256,13 +272,19 @@ class Broker:
     def discover(self, **filters):
         return {"windows": windows(**filters)}
 
-    def attach(self, hwnd, pid, scope):
+    def attach(self, hwnd, pid, scope, pointer_delivery="synchronous"):
+        if pointer_delivery not in ("synchronous", "queued", "imgui_win32"):
+            raise Refused("Unknown pointer delivery mode")
+        if pointer_delivery != "synchronous" and scope != "visual_control":
+            raise Refused("This pointer delivery mode requires the visual_control scope")
         with self.lock:
             if self.stopped.is_set():
                 raise Refused("Client disconnected")
             if self.attachment:
                 raise Refused("Detach the current attachment before requesting permission")
             target = identity(hwnd, pid)
+            if self.authorization:
+                self.authorization.check_target(target)
             _, foreground_pid = foreground()
             if foreground_pid == pid:
                 raise Refused("Move the target process to the background before requesting attachment")
@@ -273,17 +295,26 @@ class Broker:
             except Exception:
                 exclusive.close()
                 raise
-            attached = Attachment(target, scope, guard, exclusive, until=time.monotonic() + CONSENT_SECONDS)
+            until = float("inf") if self.authorization else time.monotonic() + CONSENT_SECONDS
+            attached = Attachment(target, scope, guard, exclusive, until=until,
+                                  pointer_delivery=pointer_delivery)
             self.attachment = attached
         try:
             with self.lock:
+                if self.authorization:
+                    self.authorization.register(guard, pid)
                 self._check(attached)
                 attached.watch = ForegroundWatch(pid, guard)
             self._before_dispatch(attached)
             with self.lock:
                 self._check(attached)
+                if self.authorization:
+                    return self._approve(attached)
                 try:
-                    attached.consent = self.consent_factory(target, scope, guard)
+                    consent_scope = {"queued": "visual_queued", "imgui_win32": "visual_imgui"}.get(
+                        pointer_delivery, scope
+                    )
+                    attached.consent = self.consent_factory(target, consent_scope, guard)
                 except Exception:
                     raise Refused("Unable to show Windows consent") from None
             while True:
@@ -291,13 +322,7 @@ class Broker:
                     self._check(attached)
                     decision = attached.consent.decision
                     if decision == "ALLOW":
-                        from af_canvas import bind
-
-                        attached.adapter = bind(target)
-                        self._check(attached)
-                        attached.ready = True
-                        attached.until = time.monotonic() + ATTACH_SECONDS
-                        return self.status()
+                        return self._approve(attached)
                     if decision is not None:
                         raise Refused("Consent was declined")
                 self.stopped.wait(SAMPLE_SECONDS)
@@ -305,6 +330,26 @@ class Broker:
             if self.attachment is attached:
                 self._detach(str(error))
             raise
+
+    def _approve(self, attached):
+        if attached.scope != "visual_control":
+            from af_canvas import bind
+
+            attached.adapter = bind(attached.target)
+        self._check(attached)
+        attached.ready = True
+        if self.authorization is None:
+            attached.until = time.monotonic() + ATTACH_SECONDS
+        return self.status()
+
+    def computer_target(self):
+        with self.lock:
+            attached = self.attachment
+            if not attached or not attached.ready:
+                return None
+            target = attached.target
+            return {"app": Path(target.exe).name, "pid": target.pid, "hwnd": target.hwnd,
+                    "guard": attached.guard.name}
 
     def detach(self):
         self._detach("Client detached")
@@ -322,12 +367,14 @@ class Broker:
                 return {"attached": False, "reason": self.reason}
             target = attached.target
             actions = ["click", "type", "double_click", "drag", "scroll"] if attached.adapter else ["click", "type"]
+            visual = attached.scope == "visual_control"
             return {
                 "attached": attached.ready, "pending": not attached.ready, "scope": attached.scope,
                 "hwnd": target.hwnd, "pid": target.pid, "executable": Path(target.exe).name,
-                "backend": ("canvas_fixture" if attached.adapter else "native"),
-                "mutation_actions": actions if attached.scope == "control" else [],
-                "expires_in_seconds": max(0, int(attached.until - time.monotonic())),
+                "backend": "window_messages" if visual else ("canvas_fixture" if attached.adapter else "native"),
+                **({"pointer_delivery": attached.pointer_delivery} if visual else {}),
+                "mutation_actions": list(VISUAL_ACTIONS) if visual else actions if attached.scope == "control" else [],
+                "expires_in_seconds": None if self.authorization else max(0, int(attached.until - time.monotonic())),
             }
 
     def _run(self, attached, exe, arguments=(), body=None, mutation=False):
@@ -423,13 +470,14 @@ class Broker:
                 rgb = image.convert("RGB")
                 if all(low == high for low, high in rgb.getextrema()):
                     raise Refused("Capture returned a uniform frame")
-                digest = hashlib.sha256(rgb.tobytes()).digest()
+                pixels = rgb.tobytes()
+                fingerprint = pixels if attached.scope == "visual_control" else hashlib.sha256(pixels).digest()
                 value = None
                 if encode:
                     png = io.BytesIO()
                     rgb.save(png, format="PNG")
                     value = base64.b64encode(png.getvalue()).decode("ascii")
-        return value, size, offset, digest
+        return value, size, offset, fingerprint
 
     def _printwindow(self, attached, geo):
         from PIL import Image
@@ -448,11 +496,18 @@ class Broker:
     def _unchanged(self, attached, geo):
         self._check(attached)
         if geometry(attached.target.hwnd) != geo:
+            attached.visual_click = None
             raise Refused("Window geometry changed during observation")
 
     def observe(self, capture=None):
         attached = self._require("capture" if capture else "inspect")
-        self.frame = None
+        with self.lock:
+            self.frame = None
+            click = attached.visual_click
+            attached.visual_click = None
+        visual = attached.scope == "visual_control"
+        if visual and capture not in (None, "wgc"):
+            raise Refused("Visual control requires Windows Graphics Capture")
         geo = geometry(attached.target.hwnd)
         info, state = self._state(attached, geo.shape)
         image = digest = None
@@ -474,8 +529,15 @@ class Broker:
         with self.lock:
             self._check(attached)
             token = secrets.token_urlsafe(24)
+            # Only this screenshot can authorize typing. The caller must inspect it
+            # and confirm the intended editor visibly has focus before sending text.
+            visual_click = None
+            if visual and capture == "wgc" and click and click[1] == geo and click[2] >= time.monotonic():
+                visual_click = click[0], click[2]
             self.frame = Frame(token, attached, geo.shape, size, offset, state,
-                               time.monotonic() + FRAME_SECONDS, capture or "inspect", digest)
+                               time.monotonic() + FRAME_SECONDS, capture or "inspect",
+                               None if visual else digest, digest if visual else None,
+                               geo if visual else None, visual_click)
         result = {
             "frame": token, "frame_expires_in_seconds": FRAME_SECONDS,
             "geometry": {
@@ -492,11 +554,58 @@ class Broker:
             result["state"] = info
         return result
 
+    def _check_visual_frame(self, attached, frame, geo, action, args, points):
+        from PIL import Image, ImageChops
+
+        if action == "type":
+            if "id" in args or not 1 <= len(args["text"]) <= 128 or any(
+                not " " <= char <= "~" for char in args["text"]
+            ):
+                raise Refused("Visual typing requires 1 to 128 printable ASCII characters and no control ID")
+            if frame.visual_click is None or frame.visual_click[1] < time.monotonic():
+                raise Refused("Visual typing requires the first WGC screenshot after a preceding visual click")
+            points = [frame.visual_click[0]]
+        elif action == "drag":
+            (start_x, start_y), (end_x, end_y) = points
+            dx, dy = end_x - start_x, end_y - start_y
+            # Keep the 16-pixel patches overlapping along the WGC drag path.
+            intervals = max(1, (max(abs(dx), abs(dy)) + 15) // 16)
+            points = [(start_x + round(dx * step / intervals), start_y + round(dy * step / intervals))
+                      for step in range(intervals + 1)]
+
+        _, size, offset, pixels = self._wgc(attached, geo, encode=False)
+        if size != frame.size or offset != frame.offset:
+            raise Refused("WGC capture geometry changed")
+        before = Image.frombytes("RGB", size, frame.visual_pixels)
+        after = Image.frombytes("RGB", size, pixels)
+        red, green, blue = ImageChops.difference(before, after).split()
+        changed = ImageChops.lighter(ImageChops.lighter(red, green), blue)
+        for x, y in points:
+            patch = changed.crop((max(0, x - 16), max(0, y - 16),
+                                  min(size[0], x + 17), min(size[1], y + 17)))
+            bounds = patch.getbbox()
+            if bounds is None:
+                continue
+            left, top, right, bottom = bounds
+            if action != "type" or right - left > 3 or bottom - top > 24:
+                raise Refused("Captured pixels changed at the input location. Observe again.")
+        unchanged = changed.histogram()[0]
+        total = size[0] * size[1]
+        if (total - unchanged) * 200 > total:
+            raise Refused("Too many captured pixels changed. Observe the current window again.")
+        _, current = self._state(attached, geo.shape)
+        if current != frame.state:
+            raise Refused("Window state changed during visual recheck. Observe again.")
+
     def mutate(self, action, token, **args):
         attached = self._require("control")
+        visual = attached.scope == "visual_control"
         with self.lock:
+            attached.visual_click = None
             frame = self.frame
             if frame is None or frame.attachment is not attached or not secrets.compare_digest(frame.token, token):
+                if visual and frame is not None and frame.attachment is attached:
+                    frame.visual_click = None
                 raise Refused("Frame token is invalid, superseded, or consumed")
             self.frame = None
         if frame.expires < time.monotonic():
@@ -510,12 +619,20 @@ class Broker:
                 extended[0] - geo.outer[0], extended[1] - geo.outer[1]
             ) != frame.offset:
                 raise Refused("DWM frame geometry changed")
-        if not attached.adapter and action not in {"click", "type"}:
+        if visual and (frame.backend != "wgc" or frame.visual_pixels is None):
+            raise Refused("Visual control mutations require a fresh WGC screenshot")
+        if visual and geo != frame.visual_geometry:
+            raise Refused("Window geometry changed. Observe the current window again.")
+        if visual and action not in VISUAL_ACTIONS:
+            raise Refused("Visual control only supports click, drag and type")
+        if not visual and not attached.adapter and action not in {"click", "type"}:
             raise Refused("This action requires a compatible cooperative backend")
+        points = []
         for x, y in (("x", "y"), ("end_x", "end_y")):
             if x in args:
                 if not (0 <= args[x] < frame.size[0] and 0 <= args[y] < frame.size[1]):
                     raise Refused("Coordinate is outside the observed frame")
+                points.append((args[x], args[y]))
                 args[x] += frame.offset[0]
                 args[y] += frame.offset[1]
         _, state = self._state(attached, geo.shape)
@@ -526,7 +643,11 @@ class Broker:
             previous = {key: value for key, value in frame.state.items() if key != "bounds"}
         if comparable != previous or state.get("truncated"):
             raise Refused("Window state changed or could not be fully observed. Observe again.")
-        if frame.image_digest is not None:
+        if visual:
+            if state.get("sensitive"):
+                raise Refused("Visual control refused because sensitive native controls were detected")
+            self._check_visual_frame(attached, frame, geo, action, args, points)
+        elif frame.image_digest is not None:
             if frame.backend == "wgc":
                 _, _, _, digest = self._wgc(attached, geo, encode=False)
             else:
@@ -538,7 +659,42 @@ class Broker:
         self._unchanged(attached, geo)
         self._before_dispatch(attached)
         try:
-            if attached.adapter:
+            if visual:
+                from af_messages import dispatch_input
+
+                click_deadline = frame.visual_click[1] if action == "type" else None
+
+                def check():
+                    self._before_dispatch(attached)
+                    self._unchanged(attached, geo)
+                    if frame.expires < time.monotonic():
+                        raise Refused("Frame token expired before dispatch")
+                    if click_deadline is not None and click_deadline < time.monotonic():
+                        raise Refused("Preceding visual click expired before dispatch")
+
+                if attached.pointer_delivery in ("queued", "imgui_win32") and action in ("click", "drag"):
+                    def packet_guard():
+                        # Keep this check small and synchronize with guard-handle closure.
+                        with self.lock:
+                            if (self.attachment is not attached or self.stopped.is_set()
+                                    or not attached.ready or attached.guard.revoked()
+                                    or (self.authorization and self.authorization.revoked())
+                                    or (attached.watch is not None and attached.watch.activated.is_set())):
+                                raise Refused("Queued pointer delivery was revoked")
+                            if time.monotonic() > min(frame.expires, attached.until):
+                                raise Refused("Queued pointer delivery expired")
+
+                    options = {"packet_guard": packet_guard}
+                    if attached.pointer_delivery == "imgui_win32" and action == "drag":
+                        options["imgui_drag"] = True
+                    result = dispatch_input(attached.target, geo, action, args, check, **options)
+                else:
+                    result = dispatch_input(attached.target, geo, action, args, check)
+                if action == "click":
+                    attached.visual_click = (points[0], geo, time.monotonic() + FRAME_SECONDS)
+                result = {**result, "dispatched": True, "verified": False,
+                          "verification": "Take a new WGC screenshot and verify the application result."}
+            elif attached.adapter:
                 if "id" in args:
                     raise Refused("Canvas fixture typing does not accept a native control ID")
                 result = attached.adapter.mutate(action, args, state, attached.guard.name)

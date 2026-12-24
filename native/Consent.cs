@@ -34,6 +34,8 @@ internal sealed class Consent : Form
     private readonly Label accessHeading;
     private readonly Label state;
     private readonly Stopwatch activeTime = new Stopwatch();
+    private readonly bool visual;
+    private readonly bool queued;
     private string lastTimer;
     private readonly Button allow;
     private readonly Button close;
@@ -86,11 +88,23 @@ internal sealed class Consent : Form
         guard = permission;
         parent = broker;
         string access;
-        switch ((string)request["scope"])
+        string scope = (string)request["scope"];
+        queued = scope == "visual_queued" || scope == "visual_imgui";
+        visual = scope == "visual_control" || queued;
+        switch (scope)
         {
             case "inspect": access = "Read this window’s accessible controls and their values."; break;
             case "capture": access = "Read accessible controls and capture this window."; break;
             case "control": access = "Read controls, capture this window, and operate supported controls."; break;
+            case "visual_control":
+                access = "Read accessible controls and capture this window.\nClick, drag and type by location. This app may take focus.";
+                break;
+            case "visual_queued":
+                access = "Read controls and capture this window. Queue clicks and drags.\nType by location. This app may take focus.\nQueued actions may run after you revoke access.";
+                break;
+            case "visual_imgui":
+                access = "Read controls and capture. Queue clicks and drags. Type by location.\nDrags add opposite wheel ticks and may scroll. Focus may change.\nQueued actions may run after you revoke access.";
+                break;
             default: throw new ArgumentException("Unknown access scope");
         }
 
@@ -144,8 +158,11 @@ internal sealed class Consent : Form
         hints.SetToolTip(closePanel, "Close and deny access");
         Disposed += delegate { hints.Dispose(); };
 
-        accessHeading = AddLabel("Requested access", 28, 269, 231, 24, 10, Neumorphism.Ink, true);
-        AddLabel(access, 28, 293, 420, 40, 10, Neumorphism.Muted);
+        accessHeading = AddLabel(scope == "visual_imgui" ? "Experimental ImGui Win32 control" :
+            queued ? "Experimental queued visual control" :
+            visual ? "Experimental visual control" : "Requested access",
+            28, 269, 300, 24, 10, Neumorphism.Ink, true);
+        AddLabel(access, 28, queued ? 288 : 293, 420, queued ? 49 : 40, queued ? 9 : 10, Neumorphism.Muted);
         timerLabel = AddLabel("Expires in 1:00", 28, 357, 199, 21, 9, Neumorphism.Muted);
         timerLabel.AccessibleName = "Permission countdown";
 
@@ -238,7 +255,7 @@ internal sealed class Consent : Form
     private void MarkActive()
     {
         heading.Text = "Access is active";
-        accessHeading.Text = "Current access";
+        if (!visual) accessHeading.Text = "Current access";
         state.Text = "PERMISSION GRANTED";
         state.ForeColor = Neumorphism.Teal;
         allow.Visible = false;
@@ -320,14 +337,14 @@ internal sealed class Consent : Form
         if (guard == null) ((SoftButton)allow).PreviewState(hover, down);
     }
 
-    internal static Consent Preview(bool active)
+    internal static Consent Preview(bool active, string scope = "control")
     {
         var data = new Dictionary<string, object>
         {
             {"hwnd", 4287192}, {"pid", 18304}, {"created", 0},
             {"app", @"C:\AgentFocus\Fixtures\Fixture.exe"},
             {"title", "AgentFocus Test Fixture"},
-            {"scope", "control"}
+            {"scope", scope}
         };
         var panel = new Consent(data, null, null) { ShowInTaskbar = false };
         if (active) panel.MarkActive();
@@ -336,10 +353,25 @@ internal sealed class Consent : Form
 #endif
 
     [STAThread]
-    private static int Main()
+    private static int Main(string[] switches)
     {
         Console.SetIn(new System.IO.StreamReader(Console.OpenStandardInput(), new UTF8Encoding(false, true)));
         Console.SetOut(new System.IO.StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false)) { AutoFlush = true });
+        if (switches.Length != 0)
+        {
+            if (switches.Length != 1 || switches[0] != "--forget-computer-access") return 2;
+            try
+            {
+                using (var store = ComputerGrantStore.OpenInstallation()) store.Forget();
+                Console.WriteLine("FORGOTTEN");
+                return 0;
+            }
+            catch (Exception error)
+            {
+                Console.Error.WriteLine(error.Message);
+                return 1;
+            }
+        }
         bool approved = false;
         try
         {
@@ -347,18 +379,34 @@ internal sealed class Consent : Form
             var line = Console.ReadLine();
             if (String.IsNullOrEmpty(line) || line.Length > 65536) return 1;
             var args = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(line);
-            using (var permission = EventWaitHandle.OpenExisting((string)args["guard"],
+            var guard = (string)args["guard"];
+            bool computer = String.Equals(args["scope"] as string, "computer", StringComparison.Ordinal);
+            if (computer && !ComputerTargets.ValidGuardName(guard)) return 1;
+            using (var permission = EventWaitHandle.OpenExisting(guard,
                 System.Security.AccessControl.EventWaitHandleRights.Synchronize | System.Security.AccessControl.EventWaitHandleRights.Modify))
             {
                 try
                 {
                     Application.EnableVisualStyles();
                     using (var broker = Process.GetProcessById(Convert.ToInt32(args["parent"])))
-                    using (var form = new Consent(args, permission, broker))
                     {
-                        if (!form.Valid()) return 1;
-                        Application.Run(form);
-                        approved = form.approved;
+                        if (computer)
+                        {
+                            ComputerConsent.Run(args, permission, broker, decision =>
+                            {
+                                Console.WriteLine(decision);
+                                approved = true;
+                            });
+                        }
+                        else
+                        {
+                            using (var form = new Consent(args, permission, broker))
+                            {
+                                if (!form.Valid()) return 1;
+                                Application.Run(form);
+                                approved = form.approved;
+                            }
+                        }
                     }
                 }
                 finally { permission.Set(); }

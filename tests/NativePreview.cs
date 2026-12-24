@@ -41,12 +41,35 @@ internal static class NativePreview
                 ShowBehind(active);
                 Capture(active, args[0], output, "consent-active-wgc");
             }
+            using (var visual = Consent.Preview(false, "visual_control"))
+            {
+                ShowBehind(visual);
+                Capture(visual, args[0], output, "consent-visual-control-wgc");
+            }
+            using (var queued = Consent.Preview(false, "visual_queued"))
+            {
+                ShowBehind(queued);
+                Capture(queued, args[0], output, "consent-visual-queued-wgc");
+            }
+            using (var imgui = Consent.Preview(false, "visual_imgui"))
+            {
+                ShowBehind(imgui);
+                Capture(imgui, args[0], output, "consent-visual-imgui-wgc");
+            }
             using (var fixture = new TestForm())
             {
                 ShowBehind(fixture);
                 Capture(fixture, args[0], output, "native-fixture-wgc");
             }
-            Console.WriteLine("PASS: real composition preserved light button margins in all five synthetic preview captures.");
+            foreach (string variant in new[] { "pending", "confirm", "once-only", "active", "active-once" })
+            {
+                using (var computer = ComputerConsent.Preview(variant))
+                {
+                    ShowBehind(computer);
+                    Capture(computer, args[0], output, "computer-access-" + variant + "-wgc");
+                }
+            }
+            Console.WriteLine("PASS: real composition preserved light button margins in all 13 synthetic preview captures.");
             return 0;
         }
         catch (Exception error)

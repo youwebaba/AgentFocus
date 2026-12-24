@@ -1,17 +1,23 @@
 # AgentFocus
 
-AgentFocus is a local Windows MCP server that lets an agent inspect, capture, and operate a supported background window while you work in other apps. You approve one window and a permission scope. Bringing the attached app to the foreground ends the attachment.
+AgentFocus is a local Windows MCP server that lets an agent inspect, capture, and operate supported background windows while you work in other apps. You can approve one window and scope, or grant Computer Access for up to four distinct app processes on one connection. Bringing an attached app to the foreground ends its attachment.
+
+Start with the [setup prompt for your agent](#give-this-to-your-agent). Once connected, [try a disposable window](#try-it-with-a-disposable-window) or [give your agent two background tasks](#use-computer-access-with-two-apps).
 
 ![AgentFocus permission panel illustrated with a sample application](docs/images/permission.png)
 
-AgentFocus supports inspection of accessible controls, window-targeted capture, and actions on supported native edit controls and buttons. A cooperative canvas fixture demonstrates app-specific click, double-click, drag, scroll, and text actions. Compatibility depends on the application and its controls. Windows shares the desktop pointer, so custom-rendered apps need a cooperative adapter for background input.
+AgentFocus supports inspection of accessible controls, window-targeted capture, and actions on supported native edit controls and buttons. A cooperative canvas fixture demonstrates app-specific click, double-click, drag, scroll, and text actions. The experimental `visual_control` scope sends ordinary Win32 window messages to one approved custom-rendered surface, using locations from fresh Windows Graphics Capture (WGC) screenshots. It can be refused by its guards. Message delivery does not guarantee app behavior or background state. See [FIELD-TESTS.md](FIELD-TESTS.md) for current results.
+
+Pointer delivery is synchronous by default. The explicit `attach(..., scope="visual_control", pointer_delivery="queued")` option queues click and drag messages. The separate `pointer_delivery="imgui_win32"` profile queues clicks and uses synchronous `WM_CHAR` typing. Its drags add two window-local wheel messages at the endpoint to support the tested stock ImGui Win32 backend. That wheel workaround can trigger scrolling or other app behavior. Queued messages already accepted by Windows can outlast revocation. After each dispatch, verify the result with a fresh WGC screenshot while still authorized. Stop on revocation, target activation, or when the physical pointer enters the target's exposed client area. Never automatically retry an uncertain action. AgentFocus does not use the global mouse or switch to another input path.
+
+Use `visual_control` only with a non-protected test app and no secrets. It supports click, drag, and short text entry on an enabled, visible top-level window with no visible child windows and compatible DPI geometry. Text is limited to 1–128 printable ASCII characters. After clicking, the next WGC frame must be the immediate next observation, within 30 seconds. Confirm visually that the intended editor is focused before typing. A later screenshot is required to verify results. Custom-rendered password fields are not detected. See the [agent operating instructions](AGENTS.md) for the guarded workflow.
 
 ## Give this to your agent
 
 The [agent setup and operating instructions](https://github.com/youwebaba/AgentFocus/blob/main/AGENTS.md) cover installation, verification, and window permissions. Copy this prompt into your agent's session.
 
 ```text
-Read https://github.com/youwebaba/AgentFocus/blob/main/AGENTS.md and follow the linked Windows setup to install AgentFocus and verify that its MCP status tool responds. Check for an existing registration and keep it intact. Limit changes to the checkout and the new registration, if needed. Leave all window permission decisions to me.
+Read https://github.com/youwebaba/AgentFocus/blob/main/AGENTS.md and follow the Windows setup to install AgentFocus and run its MCP protocol check. Reuse a matching registration or create one under an unused name. Keep existing registrations intact. Limit changes to the checkout and the new registration, if needed. I’ll open a fresh session after registration to verify that the status tool responds. Leave all window permission decisions to me.
 ```
 
 ## Install on Windows
@@ -61,9 +67,44 @@ Paste this into your agent's session.
 
 > Use the AgentFocus MCP server to discover `Fixture.exe`. If exactly one fixture matches, request `control` scope for its exact HWND and PID and wait for me to approve in the Windows permission panel. Inspect the window, set **Fixture input** to **AgentFocus check** using the observed control ID, then inspect again for a fresh frame. Click **Apply fixture** using its observed window-relative bounds. Inspect once more to verify the label contains **Applied: AgentFocus check**, then detach. If approval is denied or a tool refuses an action or cannot verify the outcome, stop and report it.
 
-For your own tasks, give the agent an executable basename or PID, the action you want, and the outcome to verify. Use the smallest scope that fits. `inspect` reads accessible controls, `capture` adds window screenshots, and `control` adds supported actions. Read the permission panel before approving. Pending requests expire after one minute and attachments expire after five minutes.
+In single-window mode, `attach` asks for approval for an exact window and scope. That attachment expires after five minutes. Computer Access covers the current connection and up to four distinct target PIDs without per-app prompts. Request the optional `visual_control` scope explicitly on each target that needs experimental window-message input.
 
-Each mutation consumes the frame returned by a recent `inspect` or `screenshot`. Frames expire after 30 seconds. Observe again before each action and check the resulting app state. To revoke access, use **Take over and revoke**, bring the attached app to the foreground, or have the agent call `detach`. See the [agent operating instructions](AGENTS.md) for the complete handoff.
+Each mutation consumes the frame returned by a recent `inspect` or `screenshot` of that target. Frames expire after 30 seconds. `visual_control` mutations require a fresh WGC screenshot and check the captured pixels and accessible state again before dispatch. After a visual action, take another WGC screenshot and verify the result. A refusal means no mutation was dispatched. An unknown outcome means dispatch may have started, so do not retry automatically. In single-window mode, the panel button is **Take over and revoke**. See the [agent operating instructions](AGENTS.md) for the complete handoff.
+
+## Use Computer Access with two apps
+
+Open two supported apps in distinct processes and leave them in the background. Fill in the app names and tasks below, then paste the prompt into your connected agent.
+
+```text
+Read the AgentFocus parallel example at the URL below.
+https://github.com/youwebaba/AgentFocus/blob/main/AGENTS.md#control-two-apps-in-parallel
+
+Use AgentFocus Computer Access for [first task] in [first app] and
+[second task] in [second app]. Use a dedicated MCP connection and call
+status with {} first. If it already has an attachment or Computer Access
+grant, leave it untouched and use a separate idle connection if available.
+If you can't get an idle connection, stop and tell me.
+
+Call computer_access on the idle connection for a fresh grant. Leave any
+Windows approval and decision to save permission to me. Discover the two
+exact windows and attach each with its observed PID and HWND, the new
+access_id, and the minimum scope needed. Use the returned target_id for
+each app and parallel for independent observations or actions across apps.
+
+Use a fresh frame from the same target for each action and verify each
+result with a follow-up observation. Stop on ambiguity, consent denial or
+revocation, refusal, or an unknown outcome. Never retry an uncertain action.
+On success or failure, call detach with {} on the dedicated connection if
+you started a grant there. Report what you verified in each app.
+```
+
+Only you can grant or save permission in the Windows panel. Choose **Allow once** for the current connection. To remember access for an identified client, choose **Always allow**, then **Save and allow**. Generic launchers only offer **Allow once**. In a fresh connection, tell your agent to use Computer Access again. A matching saved permission lets `computer_access` issue a fresh grant without another approval prompt. It is tied to your Windows user, client identity, and relevant checkout file hashes.
+
+`parallel` accepts two to four operations on different attached targets and returns their results in request order. Bringing a target process to the foreground releases that attachment and blocks its PID for the rest of the grant. You can review the grant with `status` or have the agent release one target with `detach` and its `target_id`.
+
+Ending the grant with `detach` or disconnecting the client preserves saved permission. To end the grant and clear all saved Computer Access permissions for this checkout and Windows user, click **Stop all and revoke** or manually close the active panel. While disconnected, run `.\bin\Consent.exe --forget-computer-access` from the checkout to clear the saved permissions.
+
+See the [Computer Access guide](AGENTS.md#computer-access), the [parallel example](AGENTS.md#control-two-apps-in-parallel), and the [concurrent fixture and app demos](FIELD-TESTS.md#computer-access).
 
 ## Render a two-mesh house in Blender
 

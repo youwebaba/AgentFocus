@@ -32,7 +32,10 @@ class ProtocolTests(unittest.TestCase):
         early, initialize, tools, inspect, duplicate = map(json.loads, process.stdout.splitlines())
         self.assertEqual(early["error"]["code"], -32002)
         self.assertEqual(initialize["result"]["serverInfo"]["name"], "AgentFocus")
-        self.assertEqual(len(tools["result"]["tools"]), 11)
+        self.assertEqual({tool["name"] for tool in tools["result"]["tools"]}, {
+            "discover", "computer_access", "attach", "status", "detach", "inspect", "screenshot",
+            "click", "type", "double_click", "drag", "scroll", "parallel",
+        })
         self.assertTrue(inspect["result"]["isError"])
         self.assertEqual(duplicate["error"]["code"], -32700)
 
